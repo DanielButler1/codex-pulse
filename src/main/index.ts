@@ -215,10 +215,28 @@ async function bootstrap() {
 
   createWindow();
   scheduler.start();
+  // Index rollouts on their own timer. Previously this only happened inside the
+  // leaderboard sync (after registration succeeded) or when the dashboard asked
+  // for model usage, so a leaderboard outage silently stopped all token tracking.
+  void refreshModelUsageIndex();
+  setInterval(() => {
+    void refreshModelUsageIndex();
+  }, MODEL_USAGE_INDEX_INTERVAL_MS);
   void leaderboardSyncService.sync(true);
   setInterval(() => {
     void leaderboardSyncService?.sync(true);
   }, 60 * 60 * 1000);
+}
+
+const MODEL_USAGE_INDEX_INTERVAL_MS = 15 * 60 * 1000;
+
+async function refreshModelUsageIndex() {
+  if (!db) return;
+  try {
+    await updateModelUsageRollups(db);
+  } catch (error) {
+    console.error("Model usage indexing failed:", error);
+  }
 }
 
 function registerIpc() {
