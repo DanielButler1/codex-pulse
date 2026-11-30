@@ -52,13 +52,21 @@ export async function getCodexPublicIdentity(): Promise<{ userId: string; name: 
   const claims = decodeJwtPayload(auth.accessToken);
   const authClaims = claims?.["https://api.openai.com/auth"];
   const profileClaims = claims?.["https://api.openai.com/profile"];
-  const userId = authClaims && typeof authClaims === "object"
-    ? findFirstString(authClaims, new Set(["chatgpt_account_user_id", "chatgpt_user_id", "user_id"]))
-    : null;
+  const userId = selectLeaderboardUserId(authClaims);
   const name = profileClaims && typeof profileClaims === "object"
     ? findFirstString(profileClaims, new Set(["name"]))
     : null;
   return { userId: userId ?? auth.accountId ?? String(claims?.sub ?? ""), name };
+}
+
+// The leaderboard account is keyed by a hash of this ID, so it must not change
+// between token refreshes. Pick claims in a fixed priority order: the claims hold
+// different values, and taking whichever came first in the token changed the ID
+// when OpenAI reordered them, which made every leaderboard registration fail.
+export function selectLeaderboardUserId(authClaims: unknown): string | null {
+  return authClaims && typeof authClaims === "object"
+    ? findPreferredString(authClaims, ["chatgpt_account_user_id", "chatgpt_user_id", "user_id"])
+    : null;
 }
 
 export async function loadCodexAuth(): Promise<CodexAuthResult> {
