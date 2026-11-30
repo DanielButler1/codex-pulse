@@ -6,6 +6,7 @@
 - Read Codex's compressed rollouts (`.jsonl.zst`). Usage is no longer dropped when Codex compresses an older session, and a session is counted once while both copies exist.
 - One unreadable rollout no longer stops indexing of all the others.
 - Resumed sessions whose token counter restarts lower are no longer counted again as the counter climbs back; some sessions were counted many times over. Existing rollups are rebuilt.
+- Leaderboard sync works again. The leaderboard account ID depended on the order of claims in the Codex access token; when that order changed, every registration failed. Claims are now picked in a fixed order.
 
 ## 0.0.44-beta
 
