@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import zlib from "node:zlib";
 import type { ModelUsageRollup, UsageDatabase } from "../src/main/db.ts";
 import { updateModelUsageRollups } from "../src/main/services/model-usage-index.ts";
 
@@ -35,6 +36,79 @@ test("indexes incrementally, tracks moved files, and rebuilds on version changes
     assert.equal(store.version, "test-v2");
     assert.equal(store.replacements, 4, "a version change should rebuild every current file");
     assertTotals(store, 1, 180);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("keeps usage when Codex compresses a rollout and counts it once", async () => {
+  const fixture = createFixture();
+  const store = new MemoryRollupStore();
+  try {
+    await updateModelUsageRollups(store.asDatabase(), undefined, undefined, "zst-v1");
+    assertTotals(store, 1, 120);
+
+    // Codex writes the compressed copy before removing the plain file.
+    const compressed = `${fixture.rollout}.zst`;
+    // zstdCompressSync exists in the Node versions that run these tests but not in the pinned @types/node.
+    const { zstdCompressSync } = zlib as unknown as { zstdCompressSync(input: Buffer): Buffer };
+    fs.writeFileSync(compressed, zstdCompressSync(fs.readFileSync(fixture.rollout)));
+    await updateModelUsageRollups(store.asDatabase(), undefined, undefined, "zst-v1");
+    assert.deepEqual([...store.files.keys()], [fixture.rollout], "the session should be counted once");
+    assertTotals(store, 1, 120);
+
+    fs.rmSync(fixture.rollout);
+    await updateModelUsageRollups(store.asDatabase(), undefined, undefined, "zst-v1");
+    assert.deepEqual([...store.files.keys()], [compressed]);
+    assertTotals(store, 1, 120);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("an unreadable rollout neither stops indexing nor drops usage already counted", async () => {
+  const fixture = createFixture();
+  const store = new MemoryRollupStore();
+  try {
+    await updateModelUsageRollups(store.asDatabase(), undefined, undefined, "bad-v1");
+    assertTotals(store, 1, 120);
+
+    // Codex compresses the rollout, but the compressed copy can't be decoded.
+    fs.writeFileSync(`${fixture.rollout}.zst`, Buffer.from("not zstd data"));
+    fs.rmSync(fixture.rollout);
+    const other = path.join(path.dirname(fixture.rollout), "rollout-other.jsonl");
+    fs.writeFileSync(other, [
+      JSON.stringify({ timestamp: "2026-08-23T11:00:00.000Z", type: "turn_context", payload: { turn_id: "one", model: "gpt-test" } }),
+      tokenEvent("2026-08-23T11:01:00.000Z", 40, 10),
+    ].join("\n") + "\n");
+
+    await updateModelUsageRollups(store.asDatabase(), undefined, undefined, "bad-v1");
+    assert.ok(store.files.has(other), "files after the unreadable one should still be indexed");
+    assert.ok(store.files.has(fixture.rollout), "usage counted from the plain file should be kept");
+    assertTotals(store, 2, 170);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("does not recount usage when a resumed session's counter restarts lower", async () => {
+  const fixture = createFixture();
+  const store = new MemoryRollupStore();
+  try {
+    fs.writeFileSync(fixture.rollout, [
+      JSON.stringify({ timestamp: "2026-08-23T10:00:00.000Z", type: "turn_context", payload: { turn_id: "one", model: "gpt-test" } }),
+      tokenEvent("2026-08-23T10:01:00.000Z", 100, 20),
+      tokenEvent("2026-08-23T10:02:00.000Z", 200, 40),
+      // Resumed later: the counter restarts lower and climbs back through counted values.
+      JSON.stringify({ timestamp: "2026-08-24T09:00:00.000Z", type: "turn_context", payload: { turn_id: "two", model: "gpt-test" } }),
+      tokenCountEvent("2026-08-24T09:01:00.000Z", "two", 50, 10),
+      tokenCountEvent("2026-08-24T09:02:00.000Z", "two", 150, 30),
+      tokenCountEvent("2026-08-24T09:03:00.000Z", "two", 250, 50),
+    ].join("\n") + "\n");
+
+    await updateModelUsageRollups(store.asDatabase(), undefined, undefined, "restart-v1");
+    // 120 + 120 on the first day, then only the growth past 240 (to 300).
+    assertTotals(store, 2, 300);
   } finally {
     fixture.cleanup();
   }
