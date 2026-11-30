@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.45-beta
+
+- Token usage is indexed every 15 minutes on its own. It used to run only during the leaderboard sync, so when leaderboard registration failed, Codex Pulse stopped recording usage altogether.
+- Read Codex's compressed rollouts (`.jsonl.zst`). Usage is no longer dropped when Codex compresses an older session, and a session is counted once while both copies exist.
+- One unreadable rollout no longer stops indexing of all the others.
+- Resumed sessions whose token counter restarts lower are no longer counted again as the counter climbs back; some sessions were counted many times over. Existing rollups are rebuilt.
+
 ## 0.0.44-beta
 
 - Codex auto-review costs nothing from 6 October 2026, when it became free with ChatGPT sign-in. Earlier auto-review tokens are priced as the model running it: GPT-5.4, GPT-5.6 Luna from 30 July 2026, and GPT-6 Luna from 22 September 2026. Existing rollups are rebuilt.
